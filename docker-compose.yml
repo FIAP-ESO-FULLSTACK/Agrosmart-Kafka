@@ -1,0 +1,62 @@
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    # restart: on-failure
+    ports:
+      - "9092:9092"
+    environment:
+      - KAFKA_NODE_ID=1
+      - KAFKA_PROCESS_ROLES=broker,controller # Um unico container pode atuar como broker e controller
+
+      - KAFKA_INTER_BROKER_LISTENER_NAME=CONTAINERS # Configuração do listener para comunicação entre brokers
+      - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER # Configuração do listener para comunicação entre controladores
+      - KAFKA_LISTENERS=HOST://0.0.0.0:9092,CONTAINERS://0.0.0.0:19092,CONTROLLER://0.0.0.0:9093 # Configurações de listeners para diferentes tipos de tráfego
+      - KAFKA_ADVERTISED_LISTENERS=HOST://localhost:9092,CONTAINERS://kafka:19092 # Configurações de listeners anunciados para diferentes tipos de tráfego
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=HOST:PLAINTEXT,CONTAINERS:PLAINTEXT,CONTROLLER:PLAINTEXT # Mapeamento de protocolos de segurança para cada listener
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093 # Configuração do quorum de controladores
+
+      - KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 # zerado para facilitar o teste de reequilíbrio inicial do grupo
+      - KAFKA_NUM_PARTITIONS=3 # Número de partições padrão para tópicos criados
+
+      # Configurações de replicação para tópicos internos do Kafka para cobrir o default
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1
+
+      - KAFKA_LOG_DIRS=/var/lib/kafka/data # Diretório de armazenamento dos logs do Kafka
+
+    volumes:
+      - kafka-data:/var/lib/kafka/data # Volume para persistência dos dados do Kafka
+
+    # O producer só sobe depois que este teste passar
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  producer:
+    build: .
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PUBLICAR_REPETIDOS=true
+      - KAFKA_BOOTSTRAP=kafka:19092 # Dentro do compose: nome do serviço + porta CONTAINERS
+      - INTERVALO_SEGUNDOS=10
+      # - PUBLICAR_REPETIDOS=true # Descomente para publicar a cada rodada (útil no vídeo)
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:main
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      - KAFKA_CLUSTERS_0_NAME=local
+      - KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS=kafka:19092
+
+volumes:
+  kafka-data:
